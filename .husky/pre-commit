@@ -1,0 +1,21 @@
+#!/usr/bin/env sh
+# Pre-commit hook — runs gitleaks on staged changes to block secret leaks.
+#
+# Tickets: T-P0-02
+
+# Find gitleaks: PATH first, then common user-local install (~/.local/bin/),
+# then macOS Homebrew. Git's non-interactive shells don't always source
+# ~/.profile, so PATH may be missing user-local additions.
+if command -v gitleaks >/dev/null 2>&1; then
+  GITLEAKS=gitleaks
+elif [ -x "$HOME/.local/bin/gitleaks" ]; then
+  GITLEAKS="$HOME/.local/bin/gitleaks"
+elif [ -x "/opt/homebrew/bin/gitleaks" ]; then
+  GITLEAKS=/opt/homebrew/bin/gitleaks
+else
+  printf '\033[33m[pre-commit] gitleaks not installed — skipping local secret scan.\033[0m\n' >&2
+  printf '\033[33m[pre-commit] Install with: brew install gitleaks  (or download the release binary to ~/.local/bin/). CI still enforces this gate.\033[0m\n' >&2
+  exit 0
+fi
+
+"$GITLEAKS" protect --staged --redact --no-banner --config gitleaks.toml

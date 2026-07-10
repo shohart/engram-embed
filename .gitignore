@@ -1,0 +1,23 @@
+node_modules
+dist
+.next
+.turbo
+*.tsbuildinfo
+coverage
+.env
+.env.local
+.env.*.local
+bun.lock
+pnpm-lock.yaml
+package-lock.json
+.DS_Store
+*.log
+
+# Never commit npm tokens / publish credentials
+.npmrc
+
+# Local security scan artifacts
+gitleaks-report.json
+gitleaks-pr-report.json
+*.bak
+*.bak-*

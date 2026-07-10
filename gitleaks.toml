@@ -1,0 +1,79 @@
+# gitleaks configuration
+# Inherits the default ruleset and adds repo-specific allowlist + extra patterns.
+#
+# Ticket: T-P0-02
+
+title = "engram-monorepo gitleaks config"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Known false positives"
+paths = [
+  '''.*\.lock$''',
+  '''pnpm-lock\.yaml$''',
+  '''package-lock\.json$''',
+  # Audit docs reference secret patterns in prose / scrubbed form.
+  '''^docs/audit/.*''',
+  '''^docs/manual-security-actions\.md$''',
+  '''^docs/npm-release-checklist\.md$''',
+  # T-P3-01 snapshot test — entire file is synthetic canary data asserting
+  # the welcome email never renders an API key. No real secrets present.
+  '''^services/engram-cloud/test/welcome-email\.test\.ts$''',
+]
+regexes = [
+  # Stripe webhook secret placeholders used in templates/snippets.
+  '''whsec_test_[A-Za-z0-9]+''',
+  # Example/placeholder API keys with explicit "test" or "example" in them.
+  '''ek_(live|test)_example_[A-Za-z0-9]+''',
+  # Specific synthetic doc-comment example in services/engram-cloud/lib/keys.ts.
+  # Narrow literal so the rest of that file (real key creation logic) still
+  # scans normally.
+  '''ek_live_V3Xyz9AbCdEfGhIjKlMnOpQ''',
+]
+
+[[rules]]
+id = "engram-api-key-prefix"
+description = "Engram API key (ek_live_ prefix)"
+regex = '''ek_live_[A-Za-z0-9_-]{20,}'''
+tags = ["key", "engram"]
+
+[[rules]]
+id = "npm-token-prefix"
+description = "npm publish token (npm_ prefix)"
+regex = '''npm_[A-Za-z0-9]{32,}'''
+tags = ["key", "npm"]
+
+# ---------------------------------------------------------------------------
+# Historical credential exception
+# ---------------------------------------------------------------------------
+# The historical commit 22c4e4962fe886eca87599cd737c8aba2fed5978 added a
+# .npmrc file containing an npm publish token. That token was revoked on
+# 2026-05-14, the file was removed from the working tree, and `.npmrc` is
+# now gitignored. A history rewrite was intentionally deferred to avoid
+# disrupting protected `main`, open PRs, and downstream clones.
+#
+# The two allowlist entries below are scoped as narrowly as possible:
+#   - to the specific historical commit SHA only (commits = [...])
+#   - to the exact `.npmrc` filename only (paths = ['^\.npmrc$'])
+#   - to a single rule ID only (targetRules = [...])
+#
+# Any other gitleaks finding — different commit, different file, different
+# rule — is NOT covered by this exception and will still fail the gate.
+#
+# See docs/security/historical-credential-exception.md for the full
+# rationale, scope statement, and review date.
+# ---------------------------------------------------------------------------
+
+[[allowlists]]
+description = "Historical .npmrc credential — token revoked 2026-05-14; file removed from working tree; history rewrite intentionally deferred to avoid disrupting protected main, open PRs, and downstream clones. Exception is limited to this specific historical commit. See docs/security/historical-credential-exception.md."
+targetRules = ["npm-token-prefix"]
+commits = ["22c4e4962fe886eca87599cd737c8aba2fed5978"]
+paths = ['''^\.npmrc$''']
+
+[[allowlists]]
+description = "Historical .npmrc credential — token revoked 2026-05-14; file removed from working tree; history rewrite intentionally deferred to avoid disrupting protected main, open PRs, and downstream clones. Exception is limited to this specific historical commit. See docs/security/historical-credential-exception.md."
+targetRules = ["npm-access-token"]
+commits = ["22c4e4962fe886eca87599cd737c8aba2fed5978"]
+paths = ['''^\.npmrc$''']

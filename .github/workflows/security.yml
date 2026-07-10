@@ -1,0 +1,47 @@
+name: Security
+
+# Secret scanning + dependency audit. Blocks merge on findings.
+#
+# Tickets: T-P0-02 (gitleaks), T-P0-03 (pnpm audit).
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_call:
+
+jobs:
+  gitleaks:
+    name: gitleaks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # gitleaks needs full history to scan past commits
+
+      # gitleaks-action@v2.x requires a paid license for org repos. Run the
+      # pinned upstream Docker image directly instead — this matches the local
+      # `pnpm run security:gitleaks` invocation bit-for-bit and avoids the
+      # license gate. Same config (gitleaks.toml), same scope (full history).
+      - name: Run gitleaks
+        run: |
+          docker run --rm -v "$PWD:/repo" zricethezav/gitleaks:v8.30.1 \
+            detect --redact --no-banner --source /repo --config /repo/gitleaks.toml
+
+  audit:
+    name: pnpm audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install
+        run: pnpm install --frozen-lockfile=false
+
+      - name: Audit production deps
+        run: pnpm audit --prod --audit-level=high

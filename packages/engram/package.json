@@ -1,0 +1,46 @@
+{
+  "name": "@cartisien/engram",
+  "version": "2.1.0",
+  "description": "Persistent semantic memory for AI agents — SQLite-backed, FTS5 + vector hybrid search, optional Qdrant.",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "build": "tsc",
+    "dev": "tsc --watch",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "prepublishOnly": "npm run build"
+  },
+  "keywords": [
+    "ai",
+    "memory",
+    "embeddings",
+    "sqlite",
+    "semantic-search",
+    "fts5"
+  ],
+  "author": "Cartisien Interactive",
+  "license": "MIT",
+  "dependencies": {
+    "lru-cache": "^10.4.3",
+    "sqlite": "^5.1.1",
+    "sqlite3": "^5.1.7"
+  },
+  "optionalDependencies": {
+    "@cartisien/extensa": "0.1.0"
+  },
+  "devDependencies": {
+    "@types/node": "^20.11.0",
+    "@types/sqlite3": "^3.1.11",
+    "typescript": "^5.3.3",
+    "vitest": "^3.2.6"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}

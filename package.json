@@ -1,0 +1,31 @@
+{
+  "name": "engram-monorepo",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Engram — persistent semantic memory for AI agents. Monorepo: SDK, HTTP client, MCP server, hosted API, and cloud dashboard.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Cartisien/engram.git"
+  },
+  "license": "MIT",
+  "workspaces": [
+    "packages/*",
+    "services/*"
+  ],
+  "scripts": {
+    "build": "pnpm -r --filter './packages/*' run build",
+    "test": "pnpm -r run test",
+    "prepare": "husky || true",
+    "security:gitleaks": "docker run --rm -v $PWD:/repo zricethezav/gitleaks:v8.30.1 detect --redact --no-banner --source /repo --config /repo/gitleaks.toml"
+  },
+  "devDependencies": {
+    "husky": "^9.1.6",
+    "typescript": "^6.0.3"
+  },
+  "packageManager": "pnpm@9.12.0",
+  "pnpm": {
+    "overrides": {
+      "tar": "^7.5.7"
+    }
+  }
+}

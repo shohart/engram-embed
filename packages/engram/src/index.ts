@@ -933,12 +933,24 @@ export class Engram {
         if (options.rerank && this.config.rerankerUrl && memories.length > 1) {
           const topK = this.config.rerankerTopK ?? 20;
           const candidates = memories.slice(0, topK);
-          const reranked = await rerank(
+          // Cross-encoders reject the WHOLE request if any query+doc pair
+          // exceeds their batch (bge-reranker on llama.cpp: 512 tokens), so
+          // truncate, and retry once with half the budget.
+          const maxChars = this.config.rerankerMaxChars ?? 800;
+          let reranked = await rerank(
             query,
-            candidates.map(m => m.content.slice(0, 1500)),
+            candidates.map(m => m.content.slice(0, maxChars)),
             this.config.rerankerUrl,
             topK
           );
+          if (!reranked) {
+            reranked = await rerank(
+              query,
+              candidates.map(m => m.content.slice(0, Math.floor(maxChars / 2))),
+              this.config.rerankerUrl,
+              topK
+            );
+          }
           if (reranked) {
             const reordered = reranked.map(r => {
               const m = candidates[r.index]!;

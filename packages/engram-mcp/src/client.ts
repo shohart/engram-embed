@@ -31,6 +31,7 @@ export async function getEngram(): Promise<Engram> {
     enableFTS5: true,
     rerankerUrl: config.rerankerUrl || undefined,
     rerankerTopK: config.rerankerTopK,
+    rerankerMaxChars: config.rerankerMaxChars,
     vectorBackend: config.vectorBackend,
     qdrantUrl: config.qdrantUrl,
     qdrantApiKey: config.qdrantApiKey || undefined,

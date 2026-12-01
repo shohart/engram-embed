@@ -297,6 +297,9 @@ export interface EngramConfig {
   /** Number of candidates to retrieve before reranking (default: 20) */
   rerankerTopK?: number;
 
+  /** Max characters of each candidate sent to the reranker (default: 800). */
+  rerankerMaxChars?: number;
+
   // ===== v0.8 Trinity / Extensa integration =====
 
   /**

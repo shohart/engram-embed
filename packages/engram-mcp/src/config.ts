@@ -15,6 +15,7 @@ export interface McpConfig {
   embeddingApiKey: string;
   rerankerUrl: string;
   rerankerTopK: number;
+  rerankerMaxChars: number;
   vectorBackend: 'sqlite' | 'qdrant';
   qdrantUrl: string;
   qdrantApiKey: string;
@@ -52,6 +53,7 @@ export function loadConfig(): McpConfig {
     embeddingApiKey: env('ENGRAM_EMBEDDING_API_KEY', ''),
     rerankerUrl: env('ENGRAM_RERANKER_URL', ''),
     rerankerTopK: parseInt(env('ENGRAM_RERANKER_TOPK', '30'), 10),
+    rerankerMaxChars: parseInt(env('ENGRAM_RERANKER_MAX_CHARS', '800'), 10),
     // Vector backend: 'sqlite' (O(N) scan, default) or 'qdrant' (ANN index).
     vectorBackend: env('ENGRAM_VECTOR_BACKEND', 'sqlite') === 'qdrant' ? 'qdrant' : 'sqlite',
     qdrantUrl: env('ENGRAM_QDRANT_URL', 'http://localhost:6333'),

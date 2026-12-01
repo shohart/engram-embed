@@ -50,6 +50,11 @@ beforeEach(() => {
       const inputs: string[] = Array.isArray(body.input) ? body.input : [body.input];
       return json({ data: inputs.map((t, index) => ({ index, embedding: vec(t) })) });
     }
+    if (url.startsWith('http://rr.test')) {
+      // Mimic llama.cpp: reject the whole batch if any doc is too long.
+      if (body.documents.some((d: string) => d.length > 450)) return json({ error: 'input too large' }, 500);
+      return json({ results: body.documents.map((d: string, index: number) => ({ index, relevance_score: d.includes('Reranker') ? 5 : -5 })) });
+    }
     if (url.startsWith(QD)) {
       const m = u.pathname.match(/^\/collections\/([^/]+)(\/.*)?$/);
       const name = decodeURIComponent(m![1]!);
@@ -188,6 +193,18 @@ describe('Qdrant backend', () => {
     expect(world.collections.get('mem')!.points.size).toBe(4);
     await e.forget('s1', { id: entry.id });
     expect(world.collections.get('mem')!.points.size).toBe(0);
+  });
+});
+
+describe('Reranker', () => {
+  it('truncates candidates and retries with half the budget when the reranker rejects the batch', async () => {
+    const e = engram({ rerankerUrl: 'http://rr.test/v1/rerank', rerankerMaxChars: 800 });
+    const long = 'Reranker reorders candidates by relevance score. ' + 'filler text '.repeat(80);
+    const target = await e.remember('s1', long, 'assistant');
+    await e.remember('s1', 'Qdrant keeps vectors for candidates and relevance.', 'assistant');
+    const res = await e.recall('s1', 'reranker relevance candidates', { threshold: 0.05, rerank: true });
+    expect(res[0]!.id).toBe(target.id);
+    expect(res[0]!.rerankScore).toBe(5);
   });
 });
 

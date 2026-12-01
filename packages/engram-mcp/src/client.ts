@@ -30,6 +30,11 @@ export async function getEngram(): Promise<Engram> {
     embeddingApiKey: config.embeddingApiKey || undefined,
     enableFTS5: true,
     rerankerUrl: config.rerankerUrl || undefined,
+    rerankerTopK: config.rerankerTopK,
+    vectorBackend: config.vectorBackend,
+    qdrantUrl: config.qdrantUrl,
+    qdrantApiKey: config.qdrantApiKey || undefined,
+    qdrantCollection: config.qdrantCollection,
     semanticSearch: config.semanticSearch,
   });
 

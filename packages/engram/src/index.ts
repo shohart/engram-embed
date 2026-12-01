@@ -25,6 +25,7 @@ import {
 } from './search/hybrid.js';
 import { rerank } from './search/reranker.js';
 import { extractPropositions } from './search/propositions.js';
+import { QdrantStore, isJunkProposition } from './vector/qdrant-store.js';
 import { embedBatch } from './utils/batch.js';
 import {
   cosineSimilarity,
@@ -112,19 +113,6 @@ type DefaultedKeys =
 
 type DefaultedEngramConfig = Required<Pick<EngramConfig, DefaultedKeys>>;
 
-/** Structural subset of the @cartisien/extensa client we actually call. */
-interface ExtensaClient {
-  connect(): Promise<void>;
-  listCollections(): Promise<string[]>;
-  createCollection(name: string, dimensions: number, distance?: 'cosine' | 'euclidean' | 'dot'): Promise<void>;
-  store(collection: string, point: { id: string; vector: number[]; payload?: Record<string, unknown> }): Promise<void>;
-  search(
-    collection: string,
-    query: number[],
-    options: { limit: number }
-  ): Promise<Array<{ id: string; score: number; payload?: Record<string, unknown> }>>;
-}
-
 /**
  * Main Engram class - persistent semantic memory for AI agents
  */
@@ -136,11 +124,10 @@ export class Engram {
   private initialized = false;
 
   /**
-   * Extensa instance used when vectorBackend='qdrant'. Null for sqlite backend.
-   * Typed structurally to avoid a hard dep on @cartisien/extensa (it's imported
-   * dynamically only when the qdrant backend is selected).
+   * Direct Qdrant client used when vectorBackend='qdrant'. Null for sqlite backend.
+   * One collection for all sessions; SQLite remains the source of truth.
    */
-  private extensa: ExtensaClient | null = null;
+  private qdrant: QdrantStore | null = null;
 
   // v0.8 components
   private _skills: SkillRegistry | null = null;
@@ -174,7 +161,7 @@ export class Engram {
     rerankerTopK: 20,
     vectorBackend: 'sqlite',
     qdrantUrl: 'http://localhost:6333',
-    qdrantCollection: 'engram-{sessionId}',
+    qdrantCollection: 'engram_memories',
   };
 
   constructor(config: EngramConfig = {}) {
@@ -248,9 +235,13 @@ export class Engram {
     this.fts5 = new FTS5Search(this.db, this.config.enableFTS5);
     await this.fts5.init();
 
-    // Initialize Extensa/Qdrant when requested
+    // Initialize Qdrant vector backend when requested
     if (this.config.vectorBackend === 'qdrant') {
-      await this._initExtensa();
+      this.qdrant = new QdrantStore({
+        url: this.config.qdrantUrl || 'http://localhost:6333',
+        apiKey: this.config.qdrantApiKey,
+        collection: this.config.qdrantCollection || 'engram_memories',
+      });
     }
 
     // Initialize v0.8 components
@@ -264,61 +255,15 @@ export class Engram {
     this.initialized = true;
   }
 
-  /**
-   * Bootstrap the Extensa instance with a QdrantAdapter.
-   * Called once during init() when vectorBackend='qdrant'.
-   */
-  private async _initExtensa(): Promise<void> {
-    try {
-      const { createExtensa } = await import('@cartisien/extensa');
-      // Cast: @cartisien/extensa 0.1.0 (public) doesn't declare `instructionPrefix`
-      // on MatryoshkaConfig; the internal build we target does. Remove once
-      // extensa publishes a version with the prefix field.
-      const client = createExtensa({
-        adapter: 'qdrant',
-        adapterConfig: {
-          url: this.config.qdrantUrl || 'http://localhost:6333',
-          ...(this.config.qdrantApiKey ? { apiKey: this.config.qdrantApiKey } : {}),
-        },
-        matryoshka: {
-          enabled: true,
-          fullDimensions: 768,
-          smallDimensions: 256,
-          instructionPrefix: this.config.extensaInstructionPrefix,
-        },
-      } as Parameters<typeof createExtensa>[0]) as ExtensaClient;
-      await client.connect();
-      this.extensa = client;
-    } catch (err) {
-      throw new Error(
-        `[Engram] Failed to initialize Extensa/Qdrant backend: ${err}. ` +
-        `Ensure @cartisien/extensa is installed and Qdrant is running at ${this.config.qdrantUrl}.`
-      );
-    }
-  }
-
-  /**
-   * Resolve the Qdrant collection name for a given sessionId.
-   * The template '{sessionId}' in qdrantCollection is replaced with the actual sessionId.
-   */
-  private _collectionFor(sessionId: string): string {
-    return (this.config.qdrantCollection || 'engram-{sessionId}').replace('{sessionId}', sessionId);
-  }
-
-  /**
-   * Ensure a Qdrant collection exists for the given sessionId, creating it if needed.
-   */
-  private async _ensureQdrantCollection(sessionId: string): Promise<void> {
-    if (!this.extensa) return;
-    const collection = this._collectionFor(sessionId);
-    try {
-      const existing = await this.extensa.listCollections() as string[];
-      if (!existing.includes(collection)) {
-        await this.extensa.createCollection(collection, 768, 'cosine');
-      }
-    } catch (err) {
-      throw new Error(`[Engram] Failed to ensure Qdrant collection '${collection}': ${err}`);
-    }
+  /** Qdrant payload for a memory row (used by remember + migrateToQdrant). */
+  private _qdrantPayload(sessionId: string, role: string, metadata?: Record<string, unknown> | null): Record<string, unknown> {
+    const isProp = metadata?.type === 'proposition';
+    return {
+      session_id: sessionId,
+      role,
+      type: isProp ? 'proposition' : 'memory',
+      ...(isProp && typeof metadata?.parentId === 'string' ? { parent_id: metadata.parentId } : {}),
+    };
   }
 
   /**
@@ -530,6 +475,11 @@ export class Engram {
   }
 
   private async embedViaOpenAI(text: string): Promise<number[] | null> {
+    return (await this.embedViaOpenAIRaw(text))[0] ?? null;
+  }
+
+  /** OpenAI-compatible /v1/embeddings call; `input` may be a string or an array. Result is in input order. */
+  private async embedViaOpenAIRaw(input: string | string[]): Promise<(number[] | null)[]> {
     // T-P3-03 — only fall back to OPENAI_API_KEY env when the caller has
     // explicitly opted in via `allowEnvKeys: true`. The old default — "read
     // env automatically" — surprised auditors and made it impossible to
@@ -553,7 +503,7 @@ export class Engram {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${apiKey}`,
       },
-      body: JSON.stringify({ model: this.config.embeddingModel, input: text }),
+      body: JSON.stringify({ model: this.config.embeddingModel, input }),
       signal: this.embedAbortSignal(),
     });
     if (!response.ok) {
@@ -562,8 +512,49 @@ export class Engram {
         `OpenAI embedding failed: ${response.status} ${response.statusText}${body ? ` — ${body.slice(0, 200)}` : ''}`
       );
     }
-    const data = (await response.json()) as { data?: Array<{ embedding?: number[] }> };
-    return data.data?.[0]?.embedding ?? null;
+    const data = (await response.json()) as { data?: Array<{ embedding?: number[]; index?: number }> };
+    const n = Array.isArray(input) ? input.length : 1;
+    const out: (number[] | null)[] = new Array(n).fill(null);
+    (data.data ?? []).forEach((d, pos) => {
+      const i = typeof d.index === 'number' ? d.index : pos;
+      if (i >= 0 && i < n) out[i] = d.embedding ?? null;
+    });
+    return out;
+  }
+
+  /**
+   * Embed many texts with as few HTTP calls as possible. OpenAI-compatible
+   * providers get one request per chunk of 32 (`input: string[]`); Ollama
+   * falls back to sequential calls. Cache-aware; failed items come back null.
+   */
+  async embedMany(texts: string[]): Promise<(number[] | null)[]> {
+    const trimmed = texts.map(t => t.slice(0, this.config.maxContextLength));
+    const out: (number[] | null)[] = new Array(trimmed.length).fill(null);
+    const todo: number[] = [];
+    trimmed.forEach((t, i) => {
+      const hit = this.cache.get(generateContentHash(t));
+      if (hit) out[i] = hit; else todo.push(i);
+    });
+    if (todo.length === 0) return out;
+
+    if (this.resolveEmbeddingProvider() !== 'openai') {
+      for (const i of todo) out[i] = await this.embed(trimmed[i]!);
+      return out;
+    }
+    for (let k = 0; k < todo.length; k += 32) {
+      const idx = todo.slice(k, k + 32);
+      try {
+        const vecs = await this.embedViaOpenAIRaw(idx.map(i => trimmed[i]!));
+        idx.forEach((i, j) => {
+          const v = vecs[j] ?? null;
+          out[i] = v;
+          if (v) this.cache.set(generateContentHash(trimmed[i]!), v);
+        });
+      } catch (error) {
+        console.error('[Engram] Batch embedding error:', error);
+      }
+    }
+    return out;
   }
 
   /**
@@ -664,37 +655,27 @@ export class Engram {
       ]
     );
 
-    // Upsert into Qdrant when vectorBackend='qdrant' and we have an embedding
-    if (this.config.vectorBackend === 'qdrant' && this.extensa && embedding) {
-      await this._ensureQdrantCollection(sessionId);
-      const collection = this._collectionFor(sessionId);
-      await this.extensa.store(collection, {
-        id: entry.id,
-        vector: embedding,
-        payload: {
-          sessionId: entry.sessionId,
-          role: entry.role,
-          tier: entry.tier,
-          timestamp: entry.timestamp.toISOString(),
-          contentHash: entry.contentHash,
-          importance: entry.importance,
-        },
-      });
-    }
-
     // Extract graph if enabled
     if (this.config.graphMemory) {
       await this.extractGraph(sessionId, entry.id, trimmed);
     }
 
-    // Extract and store propositions as shadow entries
+    const qdrantPoints: Array<{ id: string; vector: number[]; payload: Record<string, unknown> }> = [];
+    if (this.qdrant && embedding) {
+      qdrantPoints.push({ id: entry.id, vector: embedding, payload: this._qdrantPayload(sessionId, role, metadata) });
+    }
+
+    // Extract and store propositions as shadow entries ("small-to-big":
+    // fragments are matched, recall() maps hits back to the parent).
     if (this.config.semanticSearch) {
-      const props = extractPropositions(trimmed);
-      for (const propText of props) {
-        if (propText === trimmed) continue; // Skip if identical to parent
-        const propHash = generateContentHash(propText);
+      const props = extractPropositions(trimmed).filter(p => p !== trimmed && !isJunkProposition(p));
+      // One batched embeddings request instead of one HTTP call per fragment.
+      const propEmbeddings = props.length ? await this.embedMany(props) : [];
+      for (let i = 0; i < props.length; i++) {
+        const propText = props[i]!;
+        const propEmbedding = propEmbeddings[i] ?? null;
         const propId = crypto.randomUUID();
-        const propEmbedding = await this.embed(propText);
+        const propMeta = { parentId: entry.id, type: 'proposition' };
         await this.db.run(
           `INSERT INTO memories (id, session_id, content, role, timestamp, tier, content_hash, embedding, importance, metadata)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -705,13 +686,26 @@ export class Engram {
             role,
             timestamp.toISOString(),
             'working',
-            propHash,
+            generateContentHash(propText),
             propEmbedding ? JSON.stringify(propEmbedding) : null,
             importance,
-            JSON.stringify({ parentId: entry.id, type: 'proposition' }),
+            JSON.stringify(propMeta),
           ]
         );
         // FTS5 is auto-indexed via triggers on INSERT
+        if (this.qdrant && propEmbedding) {
+          qdrantPoints.push({ id: propId, vector: propEmbedding, payload: this._qdrantPayload(sessionId, role, propMeta) });
+        }
+      }
+    }
+
+    // Vector index write. SQLite is the source of truth, so a Qdrant outage
+    // must not lose the memory: log and let migrateToQdrant() backfill later.
+    if (this.qdrant && qdrantPoints.length) {
+      try {
+        await this.qdrant.upsert(qdrantPoints);
+      } catch (err) {
+        console.error('[Engram] Qdrant upsert failed (memory kept in SQLite):', err);
       }
     }
 
@@ -794,6 +788,68 @@ export class Engram {
   }
 
   /**
+   * Turn raw hit maps (memory id -> score) into one entry per *parent* memory.
+   * Proposition rows are shadow fragments of a parent; returning them verbatim
+   * gives the caller context-free snippets, so each fragment hit is credited
+   * to its parent (best score wins). Rows are loaded without the embedding
+   * column, in two batched queries.
+   */
+  private async _collapseToParents(
+    sessionId: string,
+    tiers: string[],
+    vectorHits: Map<string, number>,
+    keywordHits: Map<string, number>
+  ): Promise<Array<{ memory: MemoryEntry; semanticScore: number; keywordScore: number }>> {
+    const ids = [...new Set([...vectorHits.keys(), ...keywordHits.keys()])];
+    if (ids.length === 0) return [];
+
+    const COLS = 'id, session_id, content, role, timestamp, tier, content_hash, importance, metadata, consolidated_from';
+    const tierSet = new Set(tiers);
+    const load = async (list: string[]): Promise<any[]> => {
+      const out: any[] = [];
+      for (let i = 0; i < list.length; i += 500) {
+        const chunk = list.slice(i, i + 500);
+        out.push(...await this.db!.all(
+          `SELECT ${COLS} FROM memories WHERE id IN (${chunk.map(() => '?').join(',')})`,
+          chunk
+        ));
+      }
+      return out;
+    };
+
+    const hitRows = await load(ids);
+    const parentOf = new Map<string, string>();   // hit id -> parent id
+    const parents = new Map<string, any>();       // parent id -> row
+    for (const row of hitRows) {
+      const meta = row.metadata ? JSON.parse(row.metadata) : null;
+      if (meta?.type === 'proposition' && typeof meta.parentId === 'string') {
+        parentOf.set(row.id, meta.parentId);
+      } else {
+        parentOf.set(row.id, row.id);
+        parents.set(row.id, row);
+      }
+    }
+    const missing = [...new Set(parentOf.values())].filter(id => !parents.has(id));
+    for (const row of await load(missing)) parents.set(row.id, row);
+
+    const best = new Map<string, { memory: MemoryEntry; semanticScore: number; keywordScore: number }>();
+    for (const [hitId, parentId] of parentOf) {
+      const row = parents.get(parentId);
+      if (!row) continue;                                            // orphan fragment
+      if (sessionId !== '*' && row.session_id !== sessionId) continue;
+      if (!tierSet.has(row.tier)) continue;
+      let e = best.get(parentId);
+      if (!e) {
+        e = { memory: this.rowToMemory(row), semanticScore: 0, keywordScore: 0 };
+        best.set(parentId, e);
+      }
+      e.semanticScore = Math.max(e.semanticScore, vectorHits.get(hitId) ?? 0);
+      e.keywordScore = Math.max(e.keywordScore, keywordHits.get(hitId) ?? 0);
+    }
+    return [...best.values()];
+  }
+
+  /**
    * Recall memories based on query with hybrid scoring
    */
   async recall(
@@ -830,108 +886,75 @@ export class Engram {
       // Get semantic search results
       if (this.config.semanticSearch) {
         const queryEmbedding = await this.embed(query);
-        if (queryEmbedding) {
-          // --- Vector search: Qdrant (via Extensa) or SQLite cosine ---
-          let scored: Array<{ memory: MemoryEntry; similarity: number }> = [];
+        const vectorHits = new Map<string, number>();
 
-          if (this.config.vectorBackend === 'qdrant' && this.extensa) {
-            // Qdrant path: QueryPipeline handles oversampling + rescoring
-            await this._ensureQdrantCollection(sessionId);
-            const collection = this._collectionFor(sessionId);
-            const qdrantResults = await this.extensa.search(collection, queryEmbedding, {
-              limit: limit * 4,  // oversample; hybrid.ts RRF will trim to `limit`
-            }) as Array<{ id: string; score: number }>;
-
-            // Fetch full MemoryEntry rows from SQLite for the returned IDs
-            const tierSet = new Set(tiers);
-            for (const result of qdrantResults) {
-              if (result.score < threshold) continue;
-              const row = await this.db!.get(
-                `SELECT * FROM memories WHERE id = ? AND (? = '*' OR session_id = ?) AND tier IN (${tiers.map(() => '?').join(',')})`,
-                [result.id, sessionId, sessionId, ...tiers]
-              );
-              if (row) {
-                scored.push({ memory: this.rowToMemory(row), similarity: result.score });
-              }
+        if (queryEmbedding && this.qdrant) {
+          // Qdrant path: one ANN query over the shared collection; the session
+          // filter is applied server-side ('*' = all sessions).
+          try {
+            const filter = sessionId === '*'
+              ? undefined
+              : { must: [{ key: 'session_id', match: { value: sessionId } }] };
+            const hits = await this.qdrant.search(queryEmbedding, Math.max(limit * 5, 50), filter);
+            for (const h of hits) {
+              if (h.score >= threshold) vectorHits.set(h.id, h.score);
             }
-          } else {
-            // SQLite cosine similarity path (default)
-            const placeholders = tiers.map(() => '?').join(',');
-            const rows = await this.db!.all(
-              `SELECT * FROM memories
-               WHERE (? = '*' OR session_id = ?) AND tier IN (${placeholders}) AND embedding IS NOT NULL`,
-              [sessionId, sessionId, ...tiers]
-            );
-
-            scored = rows.map((row: any) => {
-              const memory = this.rowToMemory(row);
-              const embedding = JSON.parse(row.embedding);
-              const similarity = cosineSimilarity(queryEmbedding, embedding);
-              return { memory, similarity };
-            }).filter(({ similarity }: { memory: MemoryEntry; similarity: number }) => similarity >= threshold);
+          } catch (err) {
+            console.error('[Engram] Qdrant search failed, falling back to keyword results:', err);
           }
-
-          // Combine with keyword results
-          const combined: Array<{ memory: MemoryEntry; semanticScore: number; keywordScore: number }> = [];
-
-          for (const { memory, similarity } of scored) {
-            const keywordScore = keywordResults.get(memory.id) ?? 0;
-            combined.push({ memory, semanticScore: similarity, keywordScore });
-          }
-
-          // Add memories that only appeared in keyword search
-          for (const [memoryId, keywordScore] of keywordResults) {
-            const exists = combined.find(c => c.memory.id === memoryId);
-            if (!exists) {
-              const row = await this.db!.get(`SELECT * FROM memories WHERE id = ?`, [memoryId]);
-              if (row) {
-                combined.push({
-                  memory: this.rowToMemory(row),
-                  semanticScore: 0,
-                  keywordScore,
-                });
-              }
-            }
-          }
-
-          // Rank using hybrid scoring (V27 RRF — unchanged)
-          const ranked = rankMemories(
-            combined,
-            DEFAULT_WEIGHTS,
-            new Date(),
-            applyDecay ? this.config.recencyHalfLifeDays : undefined
+        } else if (queryEmbedding) {
+          // SQLite cosine path (no vector index; O(N) scan, fine for small DBs)
+          const placeholders = tiers.map(() => '?').join(',');
+          const rows = await this.db!.all(
+            `SELECT id, embedding FROM memories
+             WHERE (? = '*' OR session_id = ?) AND tier IN (${placeholders}) AND embedding IS NOT NULL`,
+            [sessionId, sessionId, ...tiers]
           );
+          for (const row of rows as any[]) {
+            const similarity = cosineSimilarity(queryEmbedding, JSON.parse(row.embedding));
+            if (similarity >= threshold) vectorHits.set(row.id, similarity);
+          }
+        }
 
-          memories = ranked.map(r => { r.memory.similarity = r.semanticScore; return r.memory; });
+        // Map proposition hits to their parent memory and merge both signals.
+        const combined = await this._collapseToParents(sessionId, tiers, vectorHits, keywordResults);
 
-          // Cross-encoder reranking (if enabled)
-          if (options.rerank && this.config.rerankerUrl && memories.length > 1) {
-            const topK = this.config.rerankerTopK ?? 20;
-            const candidates = memories.slice(0, topK);
-            const reranked = await rerank(
-              query,
-              candidates.map(m => m.content),
-              this.config.rerankerUrl,
-              topK
-            );
-            if (reranked) {
-              const reordered = reranked.map(r => candidates[r.index]);
-              // Append any memories beyond topK that weren't reranked
-              memories = [...reordered, ...memories.slice(topK)];
-            }
+        // Rank using hybrid scoring (V27 RRF — unchanged)
+        const ranked = rankMemories(
+          combined,
+          DEFAULT_WEIGHTS,
+          new Date(),
+          applyDecay ? this.config.recencyHalfLifeDays : undefined
+        );
+
+        memories = ranked.map(r => { r.memory.similarity = r.semanticScore; return r.memory; });
+
+        // Cross-encoder reranking (if enabled)
+        if (options.rerank && this.config.rerankerUrl && memories.length > 1) {
+          const topK = this.config.rerankerTopK ?? 20;
+          const candidates = memories.slice(0, topK);
+          const reranked = await rerank(
+            query,
+            candidates.map(m => m.content.slice(0, 1500)),
+            this.config.rerankerUrl,
+            topK
+          );
+          if (reranked) {
+            const reordered = reranked.map(r => {
+              const m = candidates[r.index]!;
+              m.rerankScore = r.score;
+              return m;
+            });
+            // Append any memories beyond topK that weren't reranked
+            memories = [...reordered, ...memories.slice(topK)];
           }
         }
       } else {
-        // Keyword only search
-        const memoryIds = Array.from(keywordResults.keys());
-        if (memoryIds.length > 0) {
-          const placeholders = memoryIds.map(() => '?').join(',');
-          const rows = await this.db.all(
-            `SELECT * FROM memories WHERE id IN (${placeholders})`,
-            memoryIds
-          );
-          memories = rows.map(r => this.rowToMemory(r));
-        }
+        // Keyword only search (fragments mapped to their parents as well)
+        const combined = await this._collapseToParents(sessionId, tiers, new Map(), keywordResults);
+        memories = combined
+          .sort((x, y) => y.keywordScore - x.keywordScore)
+          .map(c => c.memory);
       }
     } else {
       // No query - return recent memories
@@ -1002,74 +1025,58 @@ export class Engram {
   }
 
   /**
-   * Migrate existing SQLite embeddings to Qdrant.
+   * Backfill the Qdrant collection from SQLite embeddings.
    *
-   * Reads all non-archived memories that have a stored embedding and bulk-upserts
-   * them to the Qdrant collection for each unique session found in the database.
-   * Safe to call multiple times — Qdrant upsert is idempotent.
-   *
-   * @param extensa - Optional external Extensa instance. When omitted the instance
-   *                  already wired during init() is used (requires vectorBackend='qdrant').
-   * @returns Count of migrated entries.
+   * Streams rows in rowid order (never loads the whole table), skips junk
+   * proposition fragments, and upserts in batches into the single shared
+   * collection. Idempotent: point ids are memory ids, so re-running only
+   * overwrites. Requires vectorBackend='qdrant'.
    */
-  async migrateToQdrant(extensa?: any): Promise<{ migrated: number }> {
+  async migrateToQdrant(
+    options: { batchSize?: number; onProgress?: (done: number, skipped: number) => void } = {}
+  ): Promise<{ migrated: number; skipped: number }> {
     if (!this.db) await this.init();
     if (!this.db) throw new Error('Database not initialized');
-
-    const target = extensa ?? this.extensa;
-    if (!target) {
-      throw new Error(
-        '[Engram] migrateToQdrant() requires an Extensa instance. ' +
-        'Either pass one explicitly or configure vectorBackend=\'qdrant\' before calling init().'
-      );
+    if (!this.qdrant) {
+      throw new Error("[Engram] migrateToQdrant() requires vectorBackend='qdrant'.");
     }
 
-    // Fetch all non-archived memories with embeddings
-    const rows = await this.db.all(
-      `SELECT * FROM memories WHERE tier != 'archived' AND embedding IS NOT NULL`
-    );
-
-    if (rows.length === 0) return { migrated: 0 };
-
-    // Group by sessionId so we can ensure each collection once
-    const bySession = new Map<string, any[]>();
-    for (const row of rows) {
-      const sid = row.session_id as string;
-      if (!bySession.has(sid)) bySession.set(sid, []);
-      bySession.get(sid)!.push(row);
-    }
-
+    const batchSize = options.batchSize ?? 256;
+    let lastRowid = 0;
     let migrated = 0;
+    let skipped = 0;
 
-    for (const [sessionId, sessionRows] of bySession) {
-      const collection = this._collectionFor(sessionId);
+    for (;;) {
+      const rows: any[] = await this.db.all(
+        `SELECT rowid AS rid, id, session_id, role, content, metadata, embedding
+           FROM memories
+          WHERE rowid > ? AND embedding IS NOT NULL
+          ORDER BY rowid
+          LIMIT ?`,
+        [lastRowid, batchSize]
+      );
+      if (rows.length === 0) break;
+      lastRowid = rows[rows.length - 1].rid;
 
-      // Ensure collection exists
-      const existing = await target.listCollections() as string[];
-      if (!existing.includes(collection)) {
-        await target.createCollection(collection, 768, 'cosine');
+      const points: Array<{ id: string; vector: number[]; payload: Record<string, unknown> }> = [];
+      for (const row of rows) {
+        const meta = row.metadata ? JSON.parse(row.metadata) : null;
+        if (meta?.type === 'proposition' && isJunkProposition(row.content ?? '')) {
+          skipped++;
+          continue;
+        }
+        points.push({
+          id: row.id,
+          vector: JSON.parse(row.embedding),
+          payload: this._qdrantPayload(row.session_id, row.role, meta),
+        });
       }
-
-      // Build VectorRecord batch
-      const records = sessionRows.map((row: any) => ({
-        id: row.id as string,
-        vector: JSON.parse(row.embedding) as number[],
-        payload: {
-          sessionId: row.session_id,
-          role: row.role,
-          tier: row.tier,
-          timestamp: row.timestamp,
-          contentHash: row.content_hash,
-          importance: row.importance ?? 0.5,
-        },
-      }));
-
-      // Bulk upsert (Extensa.store handles arrays)
-      await target.store(collection, records);
-      migrated += records.length;
+      await this.qdrant.upsert(points);
+      migrated += points.length;
+      options.onProgress?.(migrated, skipped);
     }
 
-    return { migrated };
+    return { migrated, skipped };
   }
 
   /**
@@ -1273,42 +1280,42 @@ export class Engram {
 
     const total = await this.db.get(
       `SELECT COUNT(*) as count FROM memories WHERE (? = '*' OR session_id = ?)`,
-      [sessionId]
+      [sessionId, sessionId]
     );
 
     const byRole = await this.db.all(
       `SELECT role, COUNT(*) as count FROM memories WHERE (? = '*' OR session_id = ?) GROUP BY role`,
-      [sessionId]
+      [sessionId, sessionId]
     );
 
     const byTier = await this.db.all(
       `SELECT tier, COUNT(*) as count FROM memories WHERE (? = '*' OR session_id = ?) GROUP BY tier`,
-      [sessionId]
+      [sessionId, sessionId]
     );
 
     const oldest = await this.db.get(
       `SELECT MIN(timestamp) as timestamp FROM memories WHERE (? = '*' OR session_id = ?)`,
-      [sessionId]
+      [sessionId, sessionId]
     );
 
     const newest = await this.db.get(
       `SELECT MAX(timestamp) as timestamp FROM memories WHERE (? = '*' OR session_id = ?)`,
-      [sessionId]
+      [sessionId, sessionId]
     );
 
     const withEmbeddings = await this.db.get(
       `SELECT COUNT(*) as count FROM memories WHERE (? = '*' OR session_id = ?) AND embedding IS NOT NULL`,
-      [sessionId]
+      [sessionId, sessionId]
     );
 
     const avgImportance = await this.db.get(
       `SELECT AVG(importance) as avg FROM memories WHERE (? = '*' OR session_id = ?)`,
-      [sessionId]
+      [sessionId, sessionId]
     );
 
     const graphNodes = await this.db.get(
       `SELECT COUNT(DISTINCT from_entity) as count FROM graph_edges WHERE (? = '*' OR session_id = ?)`,
-      [sessionId]
+      [sessionId, sessionId]
     );
 
     const graphEdges = await this.db.get(
@@ -1345,6 +1352,14 @@ export class Engram {
         `DELETE FROM memories WHERE session_id = ? AND id = ?`,
         [sessionId, options.id]
       );
+      if (this.qdrant && (result.changes ?? 0) > 0) {
+        try {
+          await this.qdrant.deleteIds([options.id]);
+          await this.qdrant.deleteByFilter({ must: [{ key: 'parent_id', match: { value: options.id } }] });
+        } catch (err) {
+          console.error('[Engram] Qdrant delete failed (stale vectors are ignored by recall):', err);
+        }
+      }
       return result.changes ?? 0;
     }
 

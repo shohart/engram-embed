@@ -14,6 +14,11 @@ export interface McpConfig {
   semanticSearch: boolean;
   embeddingApiKey: string;
   rerankerUrl: string;
+  rerankerTopK: number;
+  vectorBackend: 'sqlite' | 'qdrant';
+  qdrantUrl: string;
+  qdrantApiKey: string;
+  qdrantCollection: string;
 }
 
 function env(key: string, fallback: string): string {
@@ -46,5 +51,11 @@ export function loadConfig(): McpConfig {
     graphMemory: envBool('ENGRAM_GRAPH_MEMORY', false),
     embeddingApiKey: env('ENGRAM_EMBEDDING_API_KEY', ''),
     rerankerUrl: env('ENGRAM_RERANKER_URL', ''),
+    rerankerTopK: parseInt(env('ENGRAM_RERANKER_TOPK', '30'), 10),
+    // Vector backend: 'sqlite' (O(N) scan, default) or 'qdrant' (ANN index).
+    vectorBackend: env('ENGRAM_VECTOR_BACKEND', 'sqlite') === 'qdrant' ? 'qdrant' : 'sqlite',
+    qdrantUrl: env('ENGRAM_QDRANT_URL', 'http://localhost:6333'),
+    qdrantApiKey: env('ENGRAM_QDRANT_API_KEY', ''),
+    qdrantCollection: env('ENGRAM_QDRANT_COLLECTION', 'engram_memories'),
   };
 }

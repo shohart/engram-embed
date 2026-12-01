@@ -42,6 +42,8 @@ export async function toolSearch(engram: Engram, input: SearchInput) {
       limit: limit + offset + 20,
       threshold,
       tiers,
+      // Cross-encoder rerank; no-op unless ENGRAM_RERANKER_URL is set.
+      rerank: input.search_type !== 'fts',
       after: input.filters?.date_after ? new Date(input.filters.date_after) : undefined,
       before: input.filters?.date_before ? new Date(input.filters.date_before) : undefined,
     });
@@ -68,6 +70,7 @@ export async function toolSearch(engram: Engram, input: SearchInput) {
       timestamp: m.timestamp.toISOString(),
       scores: {
         semantic: m.similarity ?? 0,
+        ...(m.rerankScore !== undefined ? { rerank: m.rerankScore } : {}),
         final: m.similarity ?? 0,
       },
     }));

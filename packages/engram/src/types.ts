@@ -29,6 +29,8 @@ export interface MemoryEntry {
   
   /** Semantic similarity score (0-1) when returned from recall */
   similarity?: number;
+  /** Cross-encoder relevance score, set when recall() reranked the result. */
+  rerankScore?: number;
   
   /** Importance score (0-1) - v0.7 */
   importance?: number;

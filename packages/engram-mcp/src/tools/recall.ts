@@ -34,6 +34,8 @@ export async function toolRecall(engram: Engram, input: RecallInput) {
       limit: limit * 3, // over-fetch to allow post-filtering
       threshold,
       tiers,
+      // Cross-encoder rerank; no-op unless ENGRAM_RERANKER_URL is set.
+      rerank: true,
       after: input.time_range?.start ? new Date(input.time_range.start) : undefined,
       before: input.time_range?.end ? new Date(input.time_range.end) : undefined,
     });

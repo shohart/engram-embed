@@ -19,7 +19,7 @@
     "@cartisien/engram-shared": "workspace:*"
   },
   "devDependencies": {
-    "drizzle-kit": "^0.30.0",
+    "drizzle-kit": "^0.31.11",
     "@types/bun": "latest",
     "vitest": "^3.2.6"
   }

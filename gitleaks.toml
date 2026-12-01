@@ -19,3 +19,8 @@ id = "npm-token-prefix"
 description = "npm publish token (npm_ prefix)"
 regex = '''npm_[A-Za-z0-9]{32,}'''
 tags = ["key", "npm"]
+
+[[allowlists]]
+description = "Synthetic canary key in a test file of the removed services/engram-cloud, present only in the upstream import commit"
+commits = ["d1019ff939b4be5c131ba8d81ad05daf7c4a9943"]
+paths = ['''^services/engram-cloud/test/welcome-email\.test\.ts$''']

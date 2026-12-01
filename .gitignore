@@ -21,3 +21,7 @@ gitleaks-report.json
 gitleaks-pr-report.json
 *.bak
 *.bak-*
+
+# Python (Hermes plugin under integrations/hermes/plugin)
+__pycache__/
+*.pyc

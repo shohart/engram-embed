@@ -1,0 +1,8 @@
+[Unit]
+Description=Engram: backfill SQLite memories into Qdrant (idempotent reconcile)
+After=docker.service
+
+[Service]
+Type=oneshot
+Nice=10
+ExecStart=/bin/bash -c '. %h/.hermes/plugins/cartisien-engram/start.sh && cd "$REPO/packages/engram-mcp" && exec node scripts/migrate-qdrant.mjs'

@@ -1,3 +1,22 @@
+# engram-embed
+
+A fork of [Cartisien/engram](https://www.cartisien.com) focused on **real embedding search** with self-hosted models:
+
+- **Direct Qdrant backend** (`ENGRAM_VECTOR_BACKEND=qdrant`): one shared collection, vector size taken from the actual
+  embeddings (e.g. 1024 for bge-m3), no forced Matryoshka truncation, server-side session filter. SQLite stays the
+  source of truth; `packages/engram-mcp/scripts/migrate-qdrant.mjs` backfills/reconciles the index.
+- **Small-to-big retrieval**: proposition fragments are matched, but results are their parent memories (no bare snippets).
+- **Cross-encoder rerank** in `search`/`recall`, with input truncation safe for llama.cpp rerankers.
+- **Batched embeddings** for `remember` (one `/v1/embeddings` call for all fragments), junk fragments skipped.
+- **OpenAI-compatible local embedders** (llama.cpp), Cyrillic-friendly FTS5, cross-session (`*`) search.
+- **Hermes Agent integration**: [`integrations/hermes`](integrations/hermes/README.md) (memory-provider plugin, launcher, installer).
+
+On a 108k-record memory: search ~20 s → ~1 s, `remember` ~10 s → ~0.8 s.
+
+The original README follows.
+
+---
+
 # Engram
 
 [![npm](https://img.shields.io/npm/v/@cartisien/engram)](https://www.npmjs.com/package/@cartisien/engram)

@@ -1,0 +1,10 @@
+[Unit]
+Description=Nightly engram SQLite -> Qdrant reconcile (catches writes made while Qdrant was down)
+
+[Timer]
+OnCalendar=*-*-* 04:40
+Persistent=true
+RandomizedDelaySec=5min
+
+[Install]
+WantedBy=timers.target

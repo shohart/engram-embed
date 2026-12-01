@@ -847,8 +847,8 @@ export class Engram {
             for (const result of qdrantResults) {
               if (result.score < threshold) continue;
               const row = await this.db!.get(
-                `SELECT * FROM memories WHERE id = ? AND session_id = ? AND tier IN (${tiers.map(() => '?').join(',')})`,
-                [result.id, sessionId, ...tiers]
+                `SELECT * FROM memories WHERE id = ? AND (? = '*' OR session_id = ?) AND tier IN (${tiers.map(() => '?').join(',')})`,
+                [result.id, sessionId, sessionId, ...tiers]
               );
               if (row) {
                 scored.push({ memory: this.rowToMemory(row), similarity: result.score });
@@ -859,8 +859,8 @@ export class Engram {
             const placeholders = tiers.map(() => '?').join(',');
             const rows = await this.db!.all(
               `SELECT * FROM memories
-               WHERE session_id = ? AND tier IN (${placeholders}) AND embedding IS NOT NULL`,
-              [sessionId, ...tiers]
+               WHERE (? = '*' OR session_id = ?) AND tier IN (${placeholders}) AND embedding IS NOT NULL`,
+              [sessionId, sessionId, ...tiers]
             );
 
             scored = rows.map((row: any) => {
@@ -902,7 +902,7 @@ export class Engram {
             applyDecay ? this.config.recencyHalfLifeDays : undefined
           );
 
-          memories = ranked.map(r => r.memory);
+          memories = ranked.map(r => { r.memory.similarity = r.semanticScore; return r.memory; });
 
           // Cross-encoder reranking (if enabled)
           if (options.rerank && this.config.rerankerUrl && memories.length > 1) {
@@ -936,8 +936,8 @@ export class Engram {
     } else {
       // No query - return recent memories
       const placeholders = tiers.map(() => '?').join(',');
-      let sql = `SELECT * FROM memories WHERE session_id = ? AND tier IN (${placeholders})`;
-      const params: any[] = [sessionId, ...tiers];
+      let sql = `SELECT * FROM memories WHERE (? = '*' OR session_id = ?) AND tier IN (${placeholders})`;
+      const params: any[] = [sessionId, sessionId, ...tiers];
 
       if (before) {
         sql += ` AND timestamp < ?`;
@@ -1272,42 +1272,42 @@ export class Engram {
     if (!this.db) throw new Error('Database not initialized');
 
     const total = await this.db.get(
-      `SELECT COUNT(*) as count FROM memories WHERE session_id = ?`,
+      `SELECT COUNT(*) as count FROM memories WHERE (? = '*' OR session_id = ?)`,
       [sessionId]
     );
 
     const byRole = await this.db.all(
-      `SELECT role, COUNT(*) as count FROM memories WHERE session_id = ? GROUP BY role`,
+      `SELECT role, COUNT(*) as count FROM memories WHERE (? = '*' OR session_id = ?) GROUP BY role`,
       [sessionId]
     );
 
     const byTier = await this.db.all(
-      `SELECT tier, COUNT(*) as count FROM memories WHERE session_id = ? GROUP BY tier`,
+      `SELECT tier, COUNT(*) as count FROM memories WHERE (? = '*' OR session_id = ?) GROUP BY tier`,
       [sessionId]
     );
 
     const oldest = await this.db.get(
-      `SELECT MIN(timestamp) as timestamp FROM memories WHERE session_id = ?`,
+      `SELECT MIN(timestamp) as timestamp FROM memories WHERE (? = '*' OR session_id = ?)`,
       [sessionId]
     );
 
     const newest = await this.db.get(
-      `SELECT MAX(timestamp) as timestamp FROM memories WHERE session_id = ?`,
+      `SELECT MAX(timestamp) as timestamp FROM memories WHERE (? = '*' OR session_id = ?)`,
       [sessionId]
     );
 
     const withEmbeddings = await this.db.get(
-      `SELECT COUNT(*) as count FROM memories WHERE session_id = ? AND embedding IS NOT NULL`,
+      `SELECT COUNT(*) as count FROM memories WHERE (? = '*' OR session_id = ?) AND embedding IS NOT NULL`,
       [sessionId]
     );
 
     const avgImportance = await this.db.get(
-      `SELECT AVG(importance) as avg FROM memories WHERE session_id = ?`,
+      `SELECT AVG(importance) as avg FROM memories WHERE (? = '*' OR session_id = ?)`,
       [sessionId]
     );
 
     const graphNodes = await this.db.get(
-      `SELECT COUNT(DISTINCT from_entity) as count FROM graph_edges WHERE session_id = ?`,
+      `SELECT COUNT(DISTINCT from_entity) as count FROM graph_edges WHERE (? = '*' OR session_id = ?)`,
       [sessionId]
     );
 

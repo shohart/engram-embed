@@ -12,6 +12,8 @@ export interface McpConfig {
   enableWAL: boolean;
   graphMemory: boolean;
   semanticSearch: boolean;
+  embeddingApiKey: string;
+  rerankerUrl: string;
 }
 
 function env(key: string, fallback: string): string {
@@ -32,7 +34,7 @@ export function loadConfig(): McpConfig {
     sessionId: env('ENGRAM_SESSION_ID', 'default'),
     embeddingUrl: env('ENGRAM_EMBEDDING_URL', 'http://localhost:11434'),
     embeddingModel: env('ENGRAM_EMBEDDING_MODEL', 'nomic-embed-text'),
-    embeddingProvider: env('ENGRAM_EMBEDDING_PROVIDER', 'ollama'),
+    embeddingProvider: env('ENGRAM_EMBEDDING_PROVIDER', 'openai'),
     maxContextLength: parseInt(env('ENGRAM_MAX_CONTEXT', '4000'), 10),
     dedupThreshold: parseFloat(env('ENGRAM_DEDUP_THRESHOLD', '0.95')),
     enableWAL: envBool('ENGRAM_ENABLE_WAL', true),
@@ -42,5 +44,7 @@ export function loadConfig(): McpConfig {
     // content) into the graph_edges table. Privacy-by-default requires
     // explicit opt-in. Enable via ENGRAM_GRAPH_MEMORY=true.
     graphMemory: envBool('ENGRAM_GRAPH_MEMORY', false),
+    embeddingApiKey: env('ENGRAM_EMBEDDING_API_KEY', ''),
+    rerankerUrl: env('ENGRAM_RERANKER_URL', ''),
   };
 }

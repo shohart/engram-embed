@@ -157,20 +157,43 @@ export class OllamaProvider implements EmbeddingProvider {
   private url: string;
   private model: string;
 
-  constructor(config: { url: string; model: string }) {
+  private apiKey?: string;
+
+  constructor(config: { url: string; model: string; apiKey?: string }) {
     this.url = config.url.replace(/\/$/, '');
     this.model = config.model;
+    this.apiKey = config.apiKey;
   }
 
   async embed(text: string, _mode?: 'query' | 'document'): Promise<number[]> {
-    const response = await fetch(`${this.url}/api/embeddings`, {
+    // Try OpenAI-compatible /v1/embeddings first (llama.cpp, vLLM, etc.)
+    // Fall back to Ollama /api/embeddings if that fails
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (this.apiKey) headers['Authorization'] = `Bearer ${this.apiKey}`;
+
+    // OpenAI-compatible format
+    let response = await fetch(`${this.url}/v1/embeddings`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ model: this.model, input: text }),
+    });
+
+    if (response.ok) {
+      const data = (await response.json()) as { data: Array<{ embedding: number[] }> };
+      if (data.data?.[0]?.embedding) {
+        return data.data[0].embedding;
+      }
+    }
+
+    // Fallback: Ollama native format
+    response = await fetch(`${this.url}/api/embeddings`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ model: this.model, prompt: text }),
     });
 
     if (!response.ok) {
-      throw new Error(`Ollama embed failed: ${response.status} ${response.statusText}`);
+      throw new Error(`Embed failed: ${response.status} ${response.statusText}`);
     }
 
     const data = (await response.json()) as { embedding: number[] };
@@ -220,5 +243,6 @@ export function createEmbeddingProvider(
   return new OllamaProvider({
     url: config.embeddingUrl || 'http://localhost:11434',
     model: config.embeddingModel || 'nomic-embed-text',
+    apiKey: config.embeddingApiKey,
   });
 }

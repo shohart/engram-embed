@@ -163,13 +163,13 @@ export class FTS5Search {
 
     // Sanitize for FTS5: strip all special syntax characters, then wrap tokens in quotes
     const escapedQuery = query
-      .replace(/['"?/*+\-(){}[\]:^~!@#$%&\\|<>=,.;]/g, ' ')
+      .replace(/['"?/*+\-(){}[\]:^~!@#$%&\\|<>=,.;`]/g, ' ')
       .replace(/\s+/g, ' ')
       .trim()
       .split(' ')
       .filter(w => w.length > 0)
-      .map(w => `"${w}"`)
-      .join(' ');
+      .map(w => /[\u0400-\u04FF]/.test(w) ? w : `"${w}"`)
+      .join(' OR ');
 
     if (!escapedQuery) return [];
 
@@ -180,10 +180,10 @@ export class FTS5Search {
         snippet(memories_fts, 0, '<mark>', '</mark>', '...', 32) as snippet
       FROM memories_fts
       JOIN memories m ON memories_fts.rowid = m.rowid
-      WHERE memories_fts MATCH ? AND m.session_id = ? AND m.tier != 'archived'
+      WHERE memories_fts MATCH ? AND (? = "*" OR m.session_id = ?) AND m.tier != 'archived'
       ORDER BY rank
       LIMIT ?
-    `, [escapedQuery, sessionId, limit]);
+    `, [escapedQuery, sessionId, sessionId, limit]);
 
     return results.map((r: any) => ({
       memoryId: r.memoryId,
@@ -205,13 +205,13 @@ export class FTS5Search {
     }
 
     const escapedQuery = query
-      .replace(/['"?/*+\-(){}[\]:^~!@#$%&\\|<>=,.;]/g, ' ')
+      .replace(/['"?/*+\-(){}[\]:^~!@#$%&\\|<>=,.;`]/g, ' ')
       .replace(/\s+/g, ' ')
       .trim()
       .split(' ')
       .filter(w => w.length > 0)
-      .map(w => `"${w}"`)
-      .join(' ');
+      .map(w => /[\u0400-\u04FF]/.test(w) ? w : `"${w}"`)
+      .join(' OR ');
 
     if (!escapedQuery) return [];
 

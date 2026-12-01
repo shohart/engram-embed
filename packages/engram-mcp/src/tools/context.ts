@@ -15,7 +15,7 @@ export interface ContextInput {
 
 export async function toolContext(engram: Engram, input: ContextInput) {
   const start = Date.now();
-  const sessionId = input.session_id ?? defaultSession();
+  const sessionId = input.session_id ?? '*';
 
   if (!input.target?.trim()) {
     return fail('INVALID_INPUT', 'target is required', sessionId, start);

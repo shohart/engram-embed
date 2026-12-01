@@ -31,9 +31,13 @@ export async function rerank(
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), RERANKER_TIMEOUT_MS);
 
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (process.env.ENGRAM_RERANK_API_KEY) {
+      headers['Authorization'] = `Bearer ${process.env.ENGRAM_RERANK_API_KEY}`;
+    }
     const response = await fetch(rerankerUrl, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers,
       body: JSON.stringify({
         query,
         documents,
@@ -51,7 +55,7 @@ export async function rerank(
     if (!data?.results || !Array.isArray(data.results)) return null;
 
     return data.results
-      .map((r) => ({ index: r.index, score: r.score }))
+      .map((r: any) => ({ index: r.index, score: r.score ?? r.relevance_score ?? 0 }))
       .sort((a, b) => b.score - a.score);
   } catch {
     return null;

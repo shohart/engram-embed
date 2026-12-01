@@ -19,7 +19,7 @@ export interface RecallInput {
 
 export async function toolRecall(engram: Engram, input: RecallInput) {
   const start = Date.now();
-  const sessionId = input.session_id ?? defaultSession();
+  const sessionId = input.session_id ?? '*';
 
   if (!input.query?.trim()) {
     return fail('INVALID_INPUT', 'query is required', sessionId, start);

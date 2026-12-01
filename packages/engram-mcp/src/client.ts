@@ -26,7 +26,10 @@ export async function getEngram(): Promise<Engram> {
     // Previous code forced `true` regardless of env, so graph extraction ran in every
     // MCP session and wrote inferred entities into graph_edges.
     graphMemory: config.graphMemory,
+    embeddingProvider: config.embeddingProvider as 'ollama' | 'openai',
+    embeddingApiKey: config.embeddingApiKey || undefined,
     enableFTS5: true,
+    rerankerUrl: config.rerankerUrl || undefined,
     semanticSearch: config.semanticSearch,
   });
 

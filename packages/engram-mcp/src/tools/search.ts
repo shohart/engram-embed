@@ -21,7 +21,7 @@ export interface SearchInput {
 
 export async function toolSearch(engram: Engram, input: SearchInput) {
   const start = Date.now();
-  const sessionId = input.session_id ?? defaultSession();
+  const sessionId = input.session_id ?? '*';
 
   if (!input.query?.trim()) {
     return fail('INVALID_INPUT', 'query is required', sessionId, start);

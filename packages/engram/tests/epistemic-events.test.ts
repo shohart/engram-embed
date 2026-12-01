@@ -8,7 +8,7 @@
  * compiler/MemoryClaim types, or any v0.9 row-mutation columns.
  */
 
-import { describe, it, expect, afterEach } from 'vitest';
+import { describe, it, expect, afterEach, vi } from 'vitest';
 import {
   applyEvents,
   groupEventsByMemoryId,
@@ -184,9 +184,16 @@ describe('scoreEpistemic backward compatibility', () => {
   });
 
   it('passing an empty events array is equivalent to omitting it', () => {
-    const without = scoreEpistemic(memory, [memory], new Set());
-    const withEmpty = scoreEpistemic(memory, [memory], new Set(), new Map());
-    expect(withEmpty).toEqual(without);
+    // scoreEpistemic() reads Date.now(); freeze it so both calls see the same age.
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-06-01T00:00:00Z'));
+    try {
+      const without = scoreEpistemic(memory, [memory], new Set());
+      const withEmpty = scoreEpistemic(memory, [memory], new Set(), new Map());
+      expect(withEmpty).toEqual(without);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('events do not mutate the input MemoryEntry', () => {

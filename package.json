@@ -2,15 +2,14 @@
   "name": "engram-monorepo",
   "version": "0.0.0",
   "private": true,
-  "description": "Engram — persistent semantic memory for AI agents. Monorepo: SDK, HTTP client, MCP server, hosted API, and cloud dashboard.",
+  "description": "engram-embed — persistent semantic memory for AI agents with real embedding search (Qdrant, rerank). Monorepo: SDK + MCP server + Hermes Agent integration.",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/Cartisien/engram.git"
+    "url": "git+https://github.com/shohart/engram-embed.git"
   },
   "license": "MIT",
   "workspaces": [
-    "packages/*",
-    "services/*"
+    "packages/*"
   ],
   "scripts": {
     "build": "pnpm -r --filter './packages/*' run build",

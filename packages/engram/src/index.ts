@@ -33,7 +33,6 @@ import {
   generateContentHash,
   deduplicateMemories,
 } from './utils/dedup.js';
-import { createEmbeddingProvider, EmbeddingProvider } from './embeddings/provider.js';
 import { findPath, findNearbyEntities } from './graph/traversal.js';
 import { scoreEpistemic } from './epistemic/scorer.js';
 import {
@@ -78,8 +77,6 @@ export * from './search/hybrid.js';
 export * from './utils/batch.js';
 export * from './utils/dedup.js';
 export * from './utils/fingerprint.js';
-export { createEmbeddingProvider } from './embeddings/provider.js';
-export type { EmbeddingProvider } from './embeddings/provider.js';
 export * from './graph/traversal.js';
 export { rerank, rerankerAvailable } from './search/reranker.js';
 export { extractPropositions } from './search/propositions.js';
@@ -99,7 +96,7 @@ export * from './importance/index.js';
 /**
  * Keys of EngramConfig that have a default value in DEFAULT_CONFIG.
  * Fields outside this set stay optional (embeddingProvider, embeddingApiKey,
- * rerankerUrl, qdrantApiKey, extensaInstructionPrefix).
+ * rerankerUrl, qdrantApiKey).
  */
 type DefaultedKeys =
   | 'dbPath' | 'maxContextLength' | 'embeddingUrl' | 'embeddingModel'
@@ -135,8 +132,8 @@ export class Engram {
   private _wiki: DigestRegistry | null = null;
 
   // Default values applied when the user omits a field. Fields without sensible
-  // defaults (embeddingProvider, embeddingApiKey, rerankerUrl, qdrantApiKey,
-  // extensaInstructionPrefix) stay undefined and are read via optional access.
+  // defaults (embeddingProvider, embeddingApiKey, rerankerUrl, qdrantApiKey)
+  // stay undefined and are read via optional access.
   private static readonly DEFAULT_CONFIG: DefaultedEngramConfig = {
     dbPath: ':memory:',
     maxContextLength: 4000,

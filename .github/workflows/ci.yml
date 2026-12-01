@@ -1,7 +1,6 @@
 name: CI
 
-# Quality gates for every PR. Tests + typecheck + audit.
-# `publish.yml` and `deploy-engram-cloud.yml` should add `needs: [ci]`.
+# Quality gates for every PR and push to main: build + typecheck + tests + audit.
 #
 # Ticket: T-P4-01 (minimal scaffold — full lint/security matrix lives in
 # separate workflows: see security.yml).
@@ -38,7 +37,7 @@ jobs:
       - name: Typecheck (per workspace)
         run: |
           # tsc per package; tolerate packages without a tsconfig.
-          for pkg in packages/engram packages/engram-client packages/engram-mcp packages/engram-shared services/engram-api services/engram-cloud; do
+          for pkg in packages/engram packages/engram-mcp; do
             if [ -f "$pkg/tsconfig.json" ]; then
               echo "::group::tsc --noEmit $pkg"
               (cd "$pkg" && pnpm exec tsc --noEmit) || EXIT=1
@@ -48,7 +47,7 @@ jobs:
           if [ "$EXIT" = 1 ]; then exit 1; fi
 
       - name: Test
-        run: pnpm -r run test || EXIT=1
+        run: pnpm -r run test
         env:
           NODE_ENV: test
 

@@ -300,13 +300,14 @@ export interface EngramConfig {
   /** Max characters of each candidate sent to the reranker (default: 800). */
   rerankerMaxChars?: number;
 
-  // ===== v0.8 Trinity / Extensa integration =====
+  // ===== Vector backend =====
 
   /**
    * Vector storage backend.
    * - 'sqlite'  (default) — cosine similarity over stored embeddings; zero new deps.
-   * - 'qdrant'  — delegates vector search to Qdrant via Extensa; SQLite is retained for
-   *               FTS5, metadata, tiers, and dedup.
+   * - 'qdrant'  — ANN search in one shared Qdrant collection (direct REST client,
+   *               src/vector/qdrant-store.ts); SQLite stays the source of truth for
+   *               content, FTS5, metadata, tiers and dedup.
    */
   vectorBackend?: 'sqlite' | 'qdrant';
 
@@ -317,20 +318,10 @@ export interface EngramConfig {
   qdrantApiKey?: string;
 
   /**
-   * Qdrant collection name.
-   * Supports the token '{sessionId}' which is expanded at runtime.
-   * Default: 'engram-{sessionId}'
+   * Qdrant collection name, shared by all sessions (session_id is a payload field).
+   * Default: 'engram_memories'
    */
   qdrantCollection?: string;
-
-  /**
-   * BGE-M3 instruction prefix configuration forwarded to Extensa's MatryoshkaEmbedder.
-   * Leave undefined when using nomic-embed-text (backwards-compatible default).
-   */
-  extensaInstructionPrefix?: {
-    query?: string;
-    document?: string;
-  };
 }
 
 /**

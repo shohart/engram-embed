@@ -1,6 +1,9 @@
 # engram-embed
 
-A fork of [Cartisien/engram](https://www.cartisien.com) focused on **real embedding search** with self-hosted models:
+[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
+
+Persistent, semantic memory for AI agents with **real embedding search** on self-hosted models.
+A fork of [Cartisien/engram](https://www.cartisien.com) (MIT), trimmed to the SDK and the MCP server and extended with:
 
 - **Direct Qdrant backend** (`ENGRAM_VECTOR_BACKEND=qdrant`): one shared collection, vector size taken from the actual
   embeddings (e.g. 1024 for bge-m3), no forced Matryoshka truncation, server-side session filter. SQLite stays the
@@ -9,202 +12,87 @@ A fork of [Cartisien/engram](https://www.cartisien.com) focused on **real embedd
 - **Cross-encoder rerank** in `search`/`recall`, with input truncation safe for llama.cpp rerankers.
 - **Batched embeddings** for `remember` (one `/v1/embeddings` call for all fragments), junk fragments skipped.
 - **OpenAI-compatible local embedders** (llama.cpp), Cyrillic-friendly FTS5, cross-session (`*`) search.
-- **Hermes Agent integration**: [`integrations/hermes`](integrations/hermes/README.md) (memory-provider plugin, launcher, installer).
+- **Hermes Agent integration**: [`integrations/hermes`](integrations/hermes/README.md) — memory-provider plugin, launcher,
+  installer, nightly SQLite → Qdrant reconcile.
 
 On a 108k-record memory: search ~20 s → ~1 s, `remember` ~10 s → ~0.8 s.
 
-The original README follows.
+## Layout
 
----
+```
+packages/
+├── engram/        Core SDK: SQLite + FTS5 + embeddings, hybrid ranking, graph memory, Qdrant vector backend
+└── engram-mcp/    MCP server (stdio) exposing the SDK as tools (remember, recall, search, forget, stats, …)
+integrations/
+└── hermes/        Hermes Agent memory provider, launcher, installer, systemd reconcile timer
+```
 
-# Engram
-
-[![npm](https://img.shields.io/npm/v/@cartisien/engram)](https://www.npmjs.com/package/@cartisien/engram)
-[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.18988892.svg)](https://doi.org/10.5281/zenodo.18988892)
-[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
-
-Persistent, semantic memory for AI agents. Store, search, and retrieve conversational memory with FTS5 full-text search, optional vector embeddings, graph relationships, and hybrid ranking.
-
-Built by [Cartisien](https://www.cartisien.com).
-
-## What it does
-
-Engram gives AI agents long-term memory that persists across sessions. Instead of losing context when a conversation ends, agents can store memories and recall them later using keyword search, semantic similarity, or both.
+## Quick start (SDK)
 
 ```typescript
 import { Engram } from '@cartisien/engram';
 
-const engram = new Engram({ dbPath: './memory.db' });
+const engram = new Engram({
+  dbPath: './memory.db',
+  embeddingProvider: 'openai',               // any OpenAI-compatible /v1/embeddings (llama.cpp, vLLM, OpenAI)
+  embeddingUrl: 'http://localhost:11431',
+  embeddingModel: 'user-bge-m3',
+  embeddingApiKey: process.env.EMBED_KEY,
+  vectorBackend: 'qdrant',                   // optional; default 'sqlite' (O(N) scan)
+  qdrantUrl: 'http://localhost:6333',
+  qdrantApiKey: process.env.QDRANT_KEY,
+  rerankerUrl: 'http://localhost:11438/v1/rerank',
+});
 await engram.init();
 
-// Store a memory
 await engram.remember('session-1', 'User prefers dark mode and TypeScript');
-
-// Recall by keyword or semantic similarity
-const memories = await engram.recall('session-1', 'UI preferences', { limit: 5 });
+const hits = await engram.recall('session-1', 'UI preferences', { limit: 5, rerank: true });
 ```
 
-## Features
+Packages are not published to npm; use them from this repository (workspace) or `npm pack`.
 
-- **SQLite-backed** with WAL mode for reliability and zero external dependencies
-- **FTS5 full-text search** with BM25 ranking and Porter stemming
-- **Vector search** via OpenAI or Ollama embeddings (optional)
-- **Hybrid scoring** combines semantic, keyword, importance, and recency signals
-- **Graph memory** extracts entity relationships with multi-hop traversal
-- **Memory tiers** (working, long-term, archived) with automatic consolidation
-- **Deduplication** via content hashing to prevent redundant storage
-- **User-scoped memory** for cross-session persistence
-- **MCP server** for use with Claude Desktop, Cursor, Windsurf, and other MCP clients
-
-## Architecture
-
-```
-engram (monorepo)
-├── packages/
-│   ├── engram/           Core SDK — drop-in memory for any Node/Bun app
-│   ├── engram-client/    Typed HTTP client for the hosted API
-│   └── engram-mcp/       MCP server (stdio) for AI coding tools
-└── services/
-    ├── engram-api/       Hosted HTTP API (Hono + Bun)
-    └── engram-cloud/     Dashboard and billing (Next.js)
-```
-
-## Packages
-
-### `@cartisien/engram` (core)
-
-The core SDK. Runs anywhere Node.js or Bun runs. SQLite storage, FTS5 search, optional embeddings.
+## MCP server
 
 ```bash
-npm install @cartisien/engram
+node packages/engram-mcp/dist/server.js     # stdio
 ```
 
-See [`packages/engram/README.md`](./packages/engram/README.md) for the full API reference, configuration options, and migration guide.
+Configured through environment variables:
 
-### `@cartisien/engram-client`
+| Variable | Default | Meaning |
+|---|---|---|
+| `ENGRAM_DB_PATH` | `~/.engram/memory.db` | SQLite database |
+| `ENGRAM_SESSION_ID` | `default` | session; `*` searches across all sessions |
+| `ENGRAM_EMBEDDING_PROVIDER` / `_URL` / `_MODEL` / `_API_KEY` | `openai` / `http://localhost:11434` / `nomic-embed-text` / — | embedder |
+| `ENGRAM_SEMANTIC_SEARCH` | `true` | vector search on/off |
+| `ENGRAM_VECTOR_BACKEND` | `sqlite` | `qdrant` for the ANN index |
+| `ENGRAM_QDRANT_URL` / `_API_KEY` / `_COLLECTION` | `http://localhost:6333` / — / `engram_memories` | Qdrant |
+| `ENGRAM_RERANKER_URL` / `ENGRAM_RERANK_API_KEY` | — | cross-encoder `/v1/rerank` endpoint |
+| `ENGRAM_RERANKER_TOPK` / `_MAX_CHARS` | `30` / `800` | rerank candidates / chars per candidate |
+| `ENGRAM_GRAPH_MEMORY` | `false` | regex entity graph |
+| `ENGRAM_ENABLE_WAL` | `true` | SQLite WAL |
 
-Typed HTTP client for the hosted Engram API. Use this when you want managed infrastructure instead of self-hosting.
+## Search
 
-```bash
-npm install @cartisien/engram-client
-```
+`recall()` / `search` combine:
 
-```typescript
-import { createClient } from '@cartisien/engram-client';
-
-const engram = createClient({ apiKey: process.env.ENGRAM_API_KEY! });
-await engram.remember('session-1', 'The user prefers TypeScript');
-const hits = await engram.recall('session-1', 'programming preferences');
-```
-
-See [`packages/engram-client/README.md`](./packages/engram-client/README.md) for all options.
-
-### `@cartisien/engram-mcp`
-
-MCP server that exposes Engram tools over stdio. Works with Claude Desktop, Cursor, Windsurf, and any MCP-compatible client.
-
-```bash
-npx @cartisien/engram-mcp
-```
-
-Tools exposed: `remember`, `recall`, `search`, `forget`, `stats`.
-
-## Services
-
-### engram-api
-
-Production HTTP API built with [Hono](https://hono.dev) on [Bun](https://bun.sh). Per-workspace SQLite databases, API key authentication, rate limiting.
-
-**Endpoints:**
-- `POST /v1/memory` — store a memory
-- `GET /v1/memory` — recall memories (keyword + semantic search)
-- `DELETE /v1/memory` — delete memories by ID or timestamp
-- `GET /health` — health check with memory stats
-- `GET /docs` — API reference
-
-### engram-cloud
-
-Next.js dashboard for workspace management, API key provisioning, and billing. Magic-link authentication.
-
-## Search modes
-
-Engram supports three search modes depending on your configuration:
-
-| Mode | Config | What it uses |
-|------|--------|-------------|
-| Keyword only | `semanticSearch: false` | FTS5 with BM25 ranking |
-| Semantic only | `semanticSearch: true`, no FTS5 | Vector cosine similarity |
-| Hybrid (default) | `semanticSearch: true` + FTS5 | Weighted combination of both |
-
-Hybrid scoring weights (configurable):
-
-| Signal | Default weight | What it measures |
-|--------|---------------|-----------------|
-| Semantic | 0.50 | Vector similarity to query |
-| Keyword | 0.25 | FTS5 BM25 relevance |
-| Importance | 0.15 | Memory importance score (0-1) |
-| Recency | 0.10 | Time decay factor |
+1. **Keyword** — FTS5 BM25.
+2. **Vector** — Qdrant ANN query (or an O(N) cosine scan with the SQLite backend).
+3. **Parent collapse** — hits on proposition fragments are credited to their parent memory.
+4. **Hybrid ranking** — semantic 0.50, keyword 0.25, importance 0.15, recency 0.10 (configurable).
+5. **Rerank** — optional cross-encoder over the top candidates.
 
 ## Development
 
 ```bash
-# Install dependencies
-pnpm install
-
-# Build all packages
-pnpm build
-
-# Run tests
+pnpm install --ignore-scripts
+(cd node_modules/.pnpm/sqlite3@*/node_modules/sqlite3 && npx node-gyp rebuild)
+pnpm build        # packages/engram, then packages/engram-mcp
 pnpm test
-
-# Type check
-pnpm typecheck
 ```
 
-### Project structure
-
-```
-packages/engram/src/
-├── index.ts              Main Engram class
-├── search/
-│   ├── fts5.ts           FTS5 full-text search
-│   └── semantic.ts       Vector embedding search
-├── graph/
-│   ├── extractor.ts      Entity/relationship extraction
-│   └── traversal.ts      Multi-hop graph queries
-├── scoring/
-│   └── importance.ts     Memory importance scoring
-└── cache/
-    └── embedding.ts      LRU embedding cache
-```
-
-### Database migrations
-
-Migrations live in `services/engram-cloud/drizzle/` and are tracked in a `schema_migrations` table.
-
-```bash
-# Check migration status
-./scripts/deploy-migrate.sh --status
-
-# Dry run pending migrations
-./scripts/deploy-migrate.sh --dry-run
-
-# Apply pending migrations
-./scripts/deploy-migrate.sh
-```
-
-## Deployment
-
-The hosted API runs on a DigitalOcean droplet managed with PM2. Deploy process:
-
-```bash
-git pull origin main
-cd packages/engram && pnpm run build
-pm2 start ecosystem.config.js
-```
-
-See `docs/deploy/` for the deployment readiness report, credential rotation runbook, and smoke test documentation.
+`.husky/pre-commit` runs gitleaks on staged changes (`gitleaks.toml`).
 
 ## License
 
-MIT — see [`LICENSE`](./LICENSE).
+MIT — see [`LICENSE`](./LICENSE). Original work © Cartisien Interactive.

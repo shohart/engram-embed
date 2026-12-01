@@ -32,7 +32,7 @@
     "sqlite3": "^5.1.7"
   },
   "optionalDependencies": {
-    "@cartisien/extensa": "0.1.0"
+    "@cartisien/extensa": "0.2.0"
   },
   "devDependencies": {
     "@types/node": "^20.11.0",
